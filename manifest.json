@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.bitterrootbrute.klingon-matrix",
+  "name": "Klingon Matrix",
+  "version": "1.0.0",
+  "author": "Matthew McNair",
+  "license": "MIT",
+  "description": "Matrix-style idle screensaver in Klingon pIqaD.",
+  "kinds": [
+    "screensaver"
+  ],
+  "entryPoints": {}
+}

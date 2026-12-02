@@ -1,0 +1,76 @@
+#!/bin/bash
+
+# Download pIqaD qolqoS (SIL OFL, Daniel Dadap) when it is not installed.
+# A failed download only warns. Hyprland reload must still succeed.
+
+set -u
+
+dest_dir="${XDG_DATA_HOME:-$HOME/.local/share}/fonts/pIqaD-qolqoS"
+dest="$dest_dir/pIqaD-qolqoS.ttf"
+if [[ -s "$dest" ]]; then
+  exit 0
+fi
+
+url="https://github.com/dadap/pIqaD-fonts/releases/download/pIqaD-fonts-r1/pIqaD-fonts.zip"
+
+warn() {
+  printf 'klingon-matrix: %s\n' "$1" >&2
+  printf 'klingon-matrix: the rain will show boxes until %s is installed\n' "$dest" >&2
+}
+
+tmpdir=$(mktemp -d)
+trap 'rm -rf "$tmpdir"' EXIT
+
+if ! curl -fsSL --proto '=https' --tlsv1.2 --max-time 60 --retry 2 --max-filesize 5000000 \
+  -o "$tmpdir/piqad.zip" "$url"; then
+  warn "could not download pIqaD qolqoS"
+  exit 0
+fi
+
+python3 - "$tmpdir/piqad.zip" "$dest_dir" <<'PY'
+import sys
+import zipfile
+from pathlib import Path
+
+archive, dest_dir = sys.argv[1], Path(sys.argv[2])
+try:
+    bundle = zipfile.ZipFile(archive)
+except zipfile.BadZipFile:
+    sys.exit(2)
+
+infos = bundle.infolist()
+if len(infos) > 40:
+    sys.exit(3)
+if sum(info.file_size for info in infos) > 20_000_000:
+    sys.exit(4)
+
+wanted = {}
+for info in infos:
+    if info.is_dir():
+        continue
+    name = info.filename.rsplit("/", 1)[-1]
+    if name in ("pIqaD-qolqoS.ttf", "LICENSE", "README") and name not in wanted:
+        wanted[name] = info
+
+ttf = wanted.get("pIqaD-qolqoS.ttf")
+if ttf is None:
+    sys.exit(5)
+data = bundle.read(ttf)
+if len(data) < 12 or data[:4] not in (b"\x00\x01\x00\x00", b"OTTO", b"true", b"typ1"):
+    sys.exit(6)
+
+dest_dir.mkdir(parents=True, exist_ok=True)
+(dest_dir / "pIqaD-qolqoS.ttf").write_bytes(data)
+if "LICENSE" in wanted:
+    (dest_dir / "OFL.txt").write_bytes(bundle.read(wanted["LICENSE"]))
+if "README" in wanted:
+    (dest_dir / "README").write_bytes(bundle.read(wanted["README"]))
+PY
+status=$?
+if (( status != 0 )); then
+  warn "the pIqaD download was not a usable font (status $status)"
+  exit 0
+fi
+
+fc-cache -f "$dest_dir" >/dev/null 2>&1 || true
+exit 0

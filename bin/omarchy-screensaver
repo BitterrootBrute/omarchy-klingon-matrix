@@ -1,0 +1,105 @@
+#!/bin/bash
+
+# Klingon digital rain. Hyprland puts this plugin's bin ahead of Omarchy's,
+# so the idle screensaver launches this instead of the packaged effects.
+
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+default_phrases="$script_dir/../phrases/klingon-matrix.txt"
+user_phrases="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/branding/klingon-matrix.txt"
+if [[ -s "$user_phrases" ]]; then
+  phrases="$user_phrases"
+else
+  phrases="$default_phrases"
+fi
+
+screensaver_in_focus() {
+  hyprctl activewindow -j | jq -e '.class == "org.omarchy.screensaver"' >/dev/null 2>&1
+}
+
+exit_screensaver() {
+  hyprctl eval 'hl.config({ cursor = { invisible = false } })' &>/dev/null || hyprctl keyword cursor:invisible false &>/dev/null || true
+  pkill -x ttfx 2>/dev/null
+  pkill -f '[o]rg.omarchy.screensaver' 2>/dev/null
+  rm -f "${rendered:-}"
+  exit 0
+}
+
+trap exit_screensaver SIGINT SIGTERM SIGHUP SIGQUIT
+
+printf '\033]11;rgb:00/00/00\007'
+stty -echo 2>/dev/null
+hyprctl eval 'hl.config({ cursor = { invisible = true } })' &>/dev/null || hyprctl keyword cursor:invisible true &>/dev/null
+
+tty=$(tty 2>/dev/null)
+
+# The terminal is 80x24 until the compositor finishes the fullscreen resize.
+# ttfx measures once, at startup.
+wait_for_terminal_resize() {
+  local deadline=$((SECONDS + 2))
+  while ((SECONDS < deadline)) && [[ $(stty size 2>/dev/null) == "24 80" ]]; do
+    sleep 0.02
+  done
+}
+
+wait_for_terminal_resize
+
+# The phrase file stays in Latin Klingon spelling. pIqaD is one glyph per
+# letter, including ch, gh, ng, and tlh, so the rain can use the whole alphabet.
+rendered=$(mktemp)
+render_phrases() {
+  python3 - "$phrases" "$rendered" <<'PY'
+import sys
+
+source, dest = sys.argv[1], sys.argv[2]
+try:
+    text = open(source, encoding="utf-8").read()
+except FileNotFoundError:
+    text = ""
+digraphs = (("tlh", "\uF8E4"), ("ch", "\uF8D2"), ("gh", "\uF8D5"), ("ng", "\uF8DC"))
+singles = {
+    "a": "\uF8D0", "b": "\uF8D1", "D": "\uF8D3", "e": "\uF8D4", "H": "\uF8D6",
+    "I": "\uF8D7", "j": "\uF8D8", "l": "\uF8D9", "m": "\uF8DA", "n": "\uF8DB",
+    "o": "\uF8DD", "p": "\uF8DE", "q": "\uF8DF", "Q": "\uF8E0", "r": "\uF8E1",
+    "S": "\uF8E2", "t": "\uF8E3", "u": "\uF8E5", "v": "\uF8E6", "w": "\uF8E7",
+    "y": "\uF8E8", "'": "\uF8E9",
+}
+out = []
+i = 0
+while i < len(text):
+    for latin, glyph in digraphs:
+        if text.startswith(latin, i):
+            out.append(glyph)
+            i += len(latin)
+            break
+    else:
+        out.append(singles.get(text[i], text[i]))
+        i += 1
+open(dest, "w", encoding="utf-8").write("".join(out))
+PY
+}
+
+# Letters U+F8D0–U+F8E9 and digits U+F8F0–U+F8F9. Not U+F8FF, which is the
+# Klingon empire mark in this font and an Apple logo in others.
+mapfile -t rain_symbols < <(python3 -c 'print("\n".join(chr(c) for c in list(range(0xF8D0, 0xF8EA)) + list(range(0xF8F0, 0xF8FA))))')
+
+while true; do
+  render_phrases
+  ttfx -i "$rendered" \
+    --frame-rate 60 \
+    --canvas-width 0 --canvas-height 0 \
+    --reuse-canvas --anchor-canvas c --anchor-text c \
+    --no-eol --no-restore-cursor \
+    matrix \
+    --rain-time 22 \
+    --rain-fall-delay-range 2-10 \
+    --symbol-swap-chance 0.04 \
+    --highlight-color dbffdb \
+    --rain-color-gradient 92be92 185318 \
+    --rain-symbols "${rain_symbols[@]}" &
+
+  while pgrep -t "${tty#/dev/}" -x ttfx >/dev/null; do
+    if read -n1 -t 1 || ! screensaver_in_focus; then
+      exit_screensaver
+    fi
+  done
+done
